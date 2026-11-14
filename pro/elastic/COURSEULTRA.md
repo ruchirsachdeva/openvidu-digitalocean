@@ -1,5 +1,15 @@
 # CourseUltra OpenVidu Elastic Deployment
 
+## Recorder drain launch — November 14
+
+Invoke the media drain guard explicitly with Python. Capacity startup compaction
+removes its shebang, so direct shell execution failed before any drain checks
+could run, leaving idle recording reservations held. Rendered-payload tests now
+execute the actual launch with `--help` for both capacity modes. Existing drain
+authority, idle checks, recording proof and deletion safeguards are unchanged.
+Retained nodes require the same interpreter-only correction in
+`/usr/local/bin/graceful_shutdown.sh`; changing Terraform does not update them.
+
 ## Hold scale-in at the allocated floor — November 12
 
 Skip the automatic drain-authority request when the complete allocated media

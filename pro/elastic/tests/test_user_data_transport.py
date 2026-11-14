@@ -121,6 +121,17 @@ class UserDataTransportTest(unittest.TestCase):
                                 self.assertEqual(executable((MODULE / "media_drain_guard.py").read_text()), executable(drain))
                                 self.assertIn("cp /usr/local/bin/courseultra-media-drain-guard /usr/local/bin/media_drain_guard.py\nchmod 700", raw.decode())
                         if role == 'media':
+                            # Compacted Python has no shebang. Exercise the actual
+                            # shell launch, not just AST equivalence of its body.
+                            drain = re.search(r"<< 'MEDIA_DRAIN_GUARD_EOF'\n(.*?)\nMEDIA_DRAIN_GUARD_EOF", raw.decode(), re.S)[1]
+                            guard = root / 'courseultra-media-drain-guard'
+                            guard.write_text(drain)
+                            guard.chmod(0o700)
+                            launch = re.search(r'(?m)^  (.*courseultra-media-drain-guard) ', rendered['graceful_media'])[1]
+                            launch = launch.replace('/usr/local/bin/courseultra-media-drain-guard', str(guard))
+                            help_result = subprocess.run(['bash', '-c', launch + ' --help'], text=True, capture_output=True, timeout=10)
+                            self.assertEqual(0, help_result.returncode, help_result.stderr)
+                            self.assertIn('--require-idle-media', help_result.stdout)
                             for delimiter, key in [('INSTALL_MEDIA_EOF', 'install_media'), ('GRACEFUL_SHUTDOWN_EOF', 'graceful_media'), ('TAG_WATCHER_EOF', 'watcher_media')]:
                                 saved = re.search(r"<< '" + delimiter + r"'\n(.*?)\n" + delimiter, raw.decode(), re.S)[1]
                                 expected = rendered[key]

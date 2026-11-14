@@ -2119,7 +2119,7 @@ EOF
 set -euo pipefail
 
 verify_ready_floor() {
-  /usr/local/bin/courseultra-media-drain-guard \
+  python3 /usr/local/bin/courseultra-media-drain-guard \
     --master-id '${digitalocean_droplet.openvidu_master_node.id}' \
     --master-ip '${digitalocean_droplet.openvidu_master_node.ipv4_address_private}' \
     --vpc '${digitalocean_vpc.openvidu_vpc.id}' \

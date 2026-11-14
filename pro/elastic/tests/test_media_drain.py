@@ -110,7 +110,7 @@ class MediaDrainTest(unittest.TestCase):
 
         script = root / "graceful_shutdown.sh"
         script.write_text(drain_script(capacity=application_hold).replace(
-            "/usr/local/bin/courseultra-media-drain-guard", "courseultra-media-drain-guard"))
+            "/usr/local/bin/courseultra-media-drain-guard", str(bin_dir / "courseultra-media-drain-guard")))
         script.chmod(0o700)
 
         env = os.environ.copy()
