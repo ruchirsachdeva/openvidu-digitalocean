@@ -16,6 +16,25 @@ spec.loader.exec_module(jobs)
 
 
 class JobSettlementTest(unittest.TestCase):
+    def test_saved_recording_without_active_sample_uses_idle_proof(self):
+        first = samples()[1]
+        later = copy.deepcopy(first)
+        later['observation'].update(startedAt='2026-09-24T21:37:23Z', finishedAt='2026-09-24T21:37:24Z')
+        candidate = self.candidate(ready=True)
+        with tempfile.TemporaryDirectory() as folder:
+            sent = []
+            self.assertEqual(0, self.run_pass(folder, candidate, first, sent))
+            self.assertEqual(0, self.run_pass(folder, candidate, first, sent))
+            self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
+            document = json.loads(base64.urlsafe_b64decode(sent[0]['storageReceipt'].split(':')[2]))
+            self.assertEqual('IDLE_JOB', document['observation']['kind'])
+            self.assertEqual('asset', document['scope']['assetId'])
+            self.assertTrue(document['observation']['recorderIdleVerified'])
+            self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
+            self.assertEqual(sent[0], sent[1])
+        with self.assertRaises(ValueError):
+            jobs.idle_job_proof(first, later, self.candidate())
+
     def test_idle_preparation_mount_order_is_not_identity_but_changed_mount_is(self):
         first = samples()[1]
         first['recorder']['Mounts'].append(dict(Destination='/etc/egress.yaml', Type='bind', Source='/config/egress.yaml', RW=False))
@@ -23,9 +42,9 @@ class JobSettlementTest(unittest.TestCase):
         later['recorder']['Mounts'].reverse()
         later['observation'].update(startedAt='2026-09-24T21:37:23Z', finishedAt='2026-09-24T21:37:24Z')
         candidate = dict(self.candidate(), preparationOnly=True)
-        self.assertEqual('IDLE_PREPARATION', jobs.idle_preparation_proof(first, later, candidate)['job']['kind'])
+        self.assertEqual('IDLE_PREPARATION', jobs.idle_job_proof(first, later, candidate)['job']['kind'])
         later['recorder']['Mounts'][0]['Source']='/config/changed.yaml'
-        with self.assertRaises(ValueError): jobs.idle_preparation_proof(first, later, candidate)
+        with self.assertRaises(ValueError): jobs.idle_job_proof(first, later, candidate)
 
     def test_short_preparation_settles_after_two_idle_observations_without_active_sample(self):
         first = samples()[1]
@@ -44,7 +63,7 @@ class JobSettlementTest(unittest.TestCase):
             self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
             self.assertEqual(sent[0], sent[1])
 
-    def test_idle_preparation_never_accepts_writers_files_backups_or_changed_identity(self):
+    def test_idle_jobs_never_accept_writers_files_backups_or_changed_identity(self):
         mutations = [
             lambda s: s['processProvenance'].append(dict(process(99, 900), name='chrome')),
             lambda s: s['processProvenance'].append(dict(process(99, 900), name='pulseaudio')),
@@ -56,37 +75,37 @@ class JobSettlementTest(unittest.TestCase):
             lambda s: s['observation'].update(bootId='other'),
             lambda s: s['observation']['roots'][0]['identity'].update(inode=99),
         ]
-        for mutate in mutations:
-            first = samples()[1]
-            later = copy.deepcopy(first)
-            later['observation'].update(startedAt='2026-09-24T21:37:23Z', finishedAt='2026-09-24T21:37:24Z')
-            mutate(later)
-            with self.subTest(mutate=mutate), tempfile.TemporaryDirectory() as folder:
-                sent = []
-                candidate = dict(self.candidate(), preparationOnly=True)
-                self.run_pass(folder, candidate, first, sent)
-                self.assertEqual(0, self.run_pass(folder, candidate, later, sent))
-                self.assertEqual([], sent)
+        for candidate in (dict(self.candidate(), preparationOnly=True), self.candidate(ready=True)):
+            for mutate in mutations:
+                first = samples()[1]
+                later = copy.deepcopy(first)
+                later['observation'].update(startedAt='2026-09-24T21:37:23Z', finishedAt='2026-09-24T21:37:24Z')
+                mutate(later)
+                with self.subTest(mutate=mutate), tempfile.TemporaryDirectory() as folder:
+                    sent = []
+                    self.run_pass(folder, candidate, first, sent)
+                    self.assertEqual(0, self.run_pass(folder, candidate, later, sent))
+                    self.assertEqual([], sent)
 
-    def test_idle_preparation_rechecks_before_sending_and_retries_exact_receipt(self):
+    def test_idle_jobs_recheck_before_sending_and_retry_exact_receipt(self):
         first = samples()[1]
         later = copy.deepcopy(first)
         later['observation'].update(startedAt='2026-09-24T21:37:23Z', finishedAt='2026-09-24T21:37:24Z')
         occupied = copy.deepcopy(later)
         occupied['processProvenance'].append(dict(process(99, 900), name='chrome'))
-        candidate = dict(self.candidate(), preparationOnly=True)
-        with tempfile.TemporaryDirectory() as folder:
-            sent = []
-            self.run_pass(folder, candidate, first, sent)
-            def request(method, path, body):
-                if method == 'GET': return [candidate]
-                sent.append(body)
-                raise ValueError('Outcome unknown')
-            self.assertEqual(0, jobs.run(request, self.identity(), Mock(side_effect=[later, occupied]), lambda: None, Path(folder)))
-            self.assertEqual([], sent)
-            self.assertEqual(0, jobs.run(request, self.identity(), lambda: later, lambda: None, Path(folder)))
-            self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
-            self.assertEqual(sent[0], sent[1])
+        for candidate in (dict(self.candidate(), preparationOnly=True), self.candidate(ready=True)):
+            with tempfile.TemporaryDirectory() as folder:
+                sent = []
+                self.run_pass(folder, candidate, first, sent)
+                def request(method, path, body):
+                    if method == 'GET': return [candidate]
+                    sent.append(body)
+                    raise ValueError('Outcome unknown')
+                self.assertEqual(0, jobs.run(request, self.identity(), Mock(side_effect=[later, occupied]), lambda: None, Path(folder)))
+                self.assertEqual([], sent)
+                self.assertEqual(0, jobs.run(request, self.identity(), lambda: later, lambda: None, Path(folder)))
+                self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
+                self.assertEqual(sent[0], sent[1])
 
     def test_collector_rechecks_process_birth_and_container_without_mutation(self):
         active, _ = samples()

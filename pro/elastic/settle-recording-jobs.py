@@ -199,17 +199,18 @@ def idle_recorder(sample):
     return recorder, observed, roots, processes
 
 
-def idle_preparation(sample, candidate):
-    """Require whole-recorder idleness and the exact managed preparation."""
-    check.require(candidate.get('preparationOnly') is True and candidate.get('assetId') is None)
+def idle_job(sample, candidate):
+    """Require whole-recorder idleness and an exact terminal candidate."""
+    check.require(candidate.get('assetId') is None if candidate.get('preparationOnly') is True
+                  else isinstance(candidate.get('assetId'), str) and bool(candidate['assetId']))
     targets = {r['handlerID'] for r in sample['jobMapping'] if r['egressID'] == candidate['egressId']}
     check.require(len(targets) == 1)
     return (*idle_recorder(sample), next(iter(targets)))
 
 
-def idle_preparation_proof(first, current, candidate):
-    a, ao, ar, ap, handler = idle_preparation(first, candidate)
-    t, to, tr, tp, current_handler = idle_preparation(current, candidate)
+def idle_job_proof(first, current, candidate):
+    a, ao, ar, ap, handler = idle_job(first, candidate)
+    t, to, tr, tp, current_handler = idle_job(current, candidate)
     # Docker may reorder its mount list across identical inspections.
     check.require(all(a[k] == t[k] for k in ('Id', 'Image', 'State'))
                   and sorted(a['Mounts'], key=lambda m: m['Destination']) == sorted(t['Mounts'], key=lambda m: m['Destination'])
@@ -222,7 +223,7 @@ def idle_preparation_proof(first, current, candidate):
                   and parse(to['startedAt']) <= parse(to['finishedAt']))
     return dict(kind='JOB', containers={'recorder': dict(Name='/egress', StartedAt=t['State']['StartedAt'],
                 **{k: t[k] for k in ('Id', 'Image')})}, storage={'bootId': to['bootId']},
-        job=dict(kind='IDLE_PREPARATION', egressId=candidate['egressId'], handlerId=handler,
+        job=dict(kind='IDLE_PREPARATION' if candidate.get('preparationOnly') is True else 'IDLE_JOB', egressId=candidate['egressId'], handlerId=handler,
                  idleObservedAt=ao['finishedAt'], terminalObservedAt=to['finishedAt'],
                  idleSha256=hashlib.sha256(settlement.canonical(first)).hexdigest(),
                  terminalSha256=hashlib.sha256(settlement.canonical(current)).hexdigest(),
@@ -256,10 +257,12 @@ def run(request, identity, observe, unchanged, folder):
                 save_once(folder, name, dict(scope=scope, sample=sample))
             continue
         try:
-            if candidate.get('preparationOnly') is True and not path.exists():
+            # A short recording or transient sampling failure can miss the active witness.
+            # Reuse the stronger whole-recorder idle proof, but only for terminal candidates.
+            if not path.exists():
                 idle_path = folder / (name + '-idle.json')
                 current = observe()
-                idle_preparation(current, candidate)
+                idle_job(current, candidate)
                 check.require(current['observation']['bootId'] == identity['nodeGeneration'])
                 if not idle_path.exists():
                     unchanged()
@@ -267,11 +270,11 @@ def run(request, identity, observe, unchanged, folder):
                     continue
                 saved = settlement.private_json(idle_path, published=True)
                 check.require(saved['scope'] == scope)
-                idle_preparation_proof(saved['sample'], current, candidate)
+                idle_job_proof(saved['sample'], current, candidate)
                 retained = save_once(folder, name + '-idle-terminal', current)
-                proof = idle_preparation_proof(saved['sample'], retained, candidate)
+                proof = idle_job_proof(saved['sample'], retained, candidate)
                 body = settlement.receipt(folder / 'receipts', candidate, proof)
-                idle_preparation_proof(saved['sample'], observe(), candidate)
+                idle_job_proof(saved['sample'], observe(), candidate)
                 unchanged()
                 request('POST', 'settled', body)
                 sent += 1

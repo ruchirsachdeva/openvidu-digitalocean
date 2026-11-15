@@ -619,3 +619,7 @@ reservations, recording obligations and unknown intents first. Simply disabling 
 would restore CPU scale-in and can endanger occupied reservations.
 Integrate wire v5 on both sides together: old/missing node types fail closed. Legacy allocation plans
 must refresh; outstanding legacy intents require outcome reconciliation, not deletion to force retry.
+
+### Completed recordings without an active sample (2026-11-15)
+
+A terminal candidate with a verified managed asset may settle through `IDLE_JOB` when its active sample was missed. This reuses the preparation collector’s whole-recorder idle proof: two stable observations at least 30 seconds apart, exact incarnation and handler mapping, no recording worker/files/open descriptors, and empty backup storage. The backend still rechecks the exact terminal part and managed asset under its existing locks. Active or unknown-outcome candidates cannot use this proof. Deploy the accepting backend before the collector; older backends safely reject the new proof kind. No lifecycle state, polling loop or service is added.
