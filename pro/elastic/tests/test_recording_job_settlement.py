@@ -107,6 +107,22 @@ class JobSettlementTest(unittest.TestCase):
                 self.assertEqual(1, self.run_pass(folder, candidate, later, sent))
                 self.assertEqual(sent[0], sent[1])
 
+    def test_capture_records_crashpad_executable_without_following_storage_links(self):
+        active, _ = samples()
+        with tempfile.TemporaryDirectory() as folder:
+            proc = Path(folder)
+            entry = proc / '10'
+            (entry / 'ns').mkdir(parents=True)
+            (entry / 'cgroup').write_text(process(10, 100)['cgroup'])
+            (entry / 'comm').write_text('chrome_crashpad')
+            (entry / 'stat').write_text('10 (chrome_crashpad) S 1 ' + '0 ' * 17 + '100 0')
+            (entry / 'ns/mnt').symlink_to('mnt:[42]')
+            (entry / 'exe').symlink_to('/opt/google/chrome/chrome_crashpad_handler')
+            with patch.object(jobs.probe, 'observe', return_value=active['observation']):
+                captured = jobs.capture(lambda: copy.deepcopy(active['recorder']), {'EG_a': 'EGH_a'}, 'NE_service', proc)
+            self.assertEqual('/opt/google/chrome/chrome_crashpad_handler',
+                             captured['processProvenance'][0]['executable'])
+
     def test_collector_rechecks_process_birth_and_container_without_mutation(self):
         active, _ = samples()
         with tempfile.TemporaryDirectory() as folder:

@@ -88,8 +88,10 @@ def capture(inspect, jobs, service, proc=Path('/proc')):
             if rechecked[0] != 'Z' or int(rechecked[19]) != birth:
                 raise ValueError('Zombie process identity changed')
             continue
+        name = (entry / 'comm').read_text().strip()
+        executable = os.readlink(entry / 'exe') if name == 'chrome_crashpad' else None
         processes.append(dict(pid=int(entry.name), startedTicks=birth, parentPid=int(fields[1]),
-            name=(entry / 'comm').read_text().strip(), cgroup=group,
+            name=name, executable=executable, cgroup=group,
             sameRecorderContainer=True,
             birthRechecked=int((entry / 'stat').read_text().rpartition(')')[2].split()[19]) == birth,
             mountNamespace=os.readlink(entry / 'ns/mnt')))

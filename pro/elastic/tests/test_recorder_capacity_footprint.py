@@ -32,6 +32,64 @@ class RecorderCapacityFootprintTest(unittest.TestCase):
         self.assertFalse(capacity.footprint(finalizing, idle)['complete'])
         self.assertEqual(['EG_a'], capacity.footprint(finalizing, idle)['jobIds'])
 
+    def test_active_chrome_singleton_links_remain_charged_without_cleanup_credit(self):
+        active, _ = sample_pair()
+        entries = active['observation']['roots'][0]['entries']
+        for profile in ('chromedp-runner2089937999', 'com.google.Chrome.RnCtRW'):
+            entries.append(directory('EG_a/' + profile, 80))
+            for name in ('SingletonCookie', 'SingletonLock', 'SingletonSocket'):
+                entries.append(dict(path='EG_a/' + profile + '/' + name,
+                                    kind='symlink', fileTypeBits=40960))
+        result = capacity.footprint(active)
+        self.assertTrue(result['complete'])
+        self.assertEqual(['EG_a'], result['jobIds'])
+        self.assertNotIn('settlementAuthorized', result)
+        # Recognized filenames cannot stand in for a live handler's ownership.
+        active['observation']['unixSockets'].pop()
+        self.assertFalse(capacity.footprint(active)['complete'])
+
+    def test_singleton_exception_rejects_unknown_jobs_paths_types_and_parents(self):
+        for path, kind, bits, parent in [
+            ('EG_unknown/chromedp-runner1/SingletonLock', 'symlink', 40960, 'directory'),
+            ('NE_service/chromedp-runner1/SingletonLock', 'symlink', 40960, 'directory'),
+            ('EG_a/other/SingletonLock', 'symlink', 40960, 'directory'),
+            ('EG_a/chromedp-runner1/other', 'symlink', 40960, 'directory'),
+            ('EG_a/chromedp-runner1/../SingletonLock', 'symlink', 40960, 'directory'),
+            ('EG_a/chromedp-runner1/SingletonLock', 'symlink', 32768, 'directory'),
+            ('EG_a/chromedp-runner1/SingletonLock', 'special', 4096, 'directory'),
+            ('EG_a/chromedp-runner1/SingletonLock', 'symlink', 40960, 'symlink'),
+            ('EG_a/chromedp-runner1/SingletonLock', 'symlink', 40960, None),
+        ]:
+            with self.subTest(path=path, kind=kind, bits=bits, parent=parent):
+                active, _ = sample_pair()
+                entries = active['observation']['roots'][0]['entries']
+                if parent:
+                    entries.append(dict(directory(path.rsplit('/', 1)[0], 80), kind=parent))
+                entries.append(dict(path=path, kind=kind, fileTypeBits=bits))
+                self.assertFalse(capacity.footprint(active)['complete'])
+                self.assertEqual(['EG_a'], capacity.footprint(active)['jobIds'])
+
+    def test_reparented_chrome_crash_reporters_require_active_job_and_exact_binary(self):
+        active, idle = sample_pair()
+        init = dict(process(1, 50), name='tini', parentPid=0)
+        crash = dict(process(30, 250), name='chrome_crashpad', parentPid=1,
+                     executable='/opt/google/chrome/chrome_crashpad_handler')
+        active['processProvenance'].extend([init, crash, dict(crash, pid=31)])
+        self.assertTrue(capacity.footprint(active)['complete'])
+        self.assertEqual(['EG_a'], capacity.footprint(active)['jobIds'])
+        for field, value in [('executable', '/tmp/chrome_crashpad_handler'),
+                             ('executable', None), ('parentPid', 999),
+                             ('mountNamespace', 'mnt:[other]'), ('startedTicks', 150),
+                             ('sameRecorderContainer', False), ('birthRechecked', False)]:
+            changed = copy.deepcopy(active)
+            changed['processProvenance'][-1][field] = value
+            with self.subTest(field=field, value=value):
+                self.assertFalse(capacity.footprint(changed)['complete'])
+        active['processProvenance'].append(dict(crash, pid=32))
+        self.assertFalse(capacity.footprint(active)['complete'])
+        idle['processProvenance'].extend([init, crash])
+        self.assertFalse(capacity.footprint(idle)['complete'])
+
     def test_two_physical_idle_samples_clear_only_capacity_charge(self):
         _, first = sample_pair()
         later = copy.deepcopy(first)

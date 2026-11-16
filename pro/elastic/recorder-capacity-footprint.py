@@ -21,6 +21,18 @@ jobs = load('settle-recording-jobs')
 check = jobs.check
 
 
+def chrome_singleton(path, entry, entries, mappings):
+    # Headless Chrome creates these links in its per-job profile. The probe uses
+    # lstat and never follows them: accepting the inode does not trust its target
+    # or grant cleanup credit. The job's process/IPC ownership is still required.
+    parts = path.split('/')
+    return (len(parts) == 3 and parts[0] in mappings
+            and re.fullmatch(r'(?:chromedp-runner[0-9]+|com\.google\.Chrome\.[A-Za-z0-9]+)', parts[1]) is not None
+            and parts[2] in ('SingletonCookie', 'SingletonLock', 'SingletonSocket')
+            and entry['kind'] == 'symlink' and entry.get('fileTypeBits') == stat.S_IFLNK
+            and entries.get('/'.join(parts[:2]), {}).get('kind') == 'directory')
+
+
 def complete(sample, excluded=False):
     recorder, observed, roots, entries, processes = check.snapshot(sample)
     rows = {(r['egressID'], r['handlerID'], r['nodeID']) for r in sample['jobMapping']}
@@ -33,8 +45,9 @@ def complete(sample, excluded=False):
                       and check.re.fullmatch('EGH_[A-Za-z0-9]+', handler) for job, handler in mappings.items()))
     known = {service, *mappings, *mappings.values()}
     check.require(excluded or not roots['backup_storage']['entries'])
-    check.require(all(path.split('/')[0] in known and entry['kind'] in ('directory', 'file', 'special')
-                      and (entry['kind'] != 'special' or entry['fileTypeBits'] == 49152)
+    check.require(all(path.split('/')[0] in known and ((entry['kind'] in ('directory', 'file', 'special')
+                            and (entry['kind'] != 'special' or entry['fileTypeBits'] == 49152))
+                           or chrome_singleton(path, entry, entries, mappings))
                       for path, entry in entries.items()))
     main = check.owner(observed, processes, '/home/egress/tmp/' + service + '/service_ipc.sock', recorder['Id'])
     workers = set()
@@ -43,10 +56,23 @@ def complete(sample, excluded=False):
             _, worker = jobs.active_owner(sample, job)
             workers.add(worker[0])
     by_pid = {p['pid']: p for p in processes.values()}
+    crashpads = 0
     for key, process in processes.items():
         check.require(process['birthRechecked'] is True and process['sameRecorderContainer'] is True
                       and process['cgroup'] == '0::/system.slice/docker-' + recorder['Id'] + '.scope\n')
         if key == main or process['name'] in ('tini', 'pulseaudio') and process['startedTicks'] < main[1]:
+            continue
+        # Chrome's crash reporters reparent to tini, not the recording handler.
+        # Count them only alongside a proven active job in this exact container;
+        # executable, parent, namespace and a two-per-job bound prevent a name-only bypass.
+        parent = by_pid.get(process.get('parentPid'), {})
+        if (workers and process['name'] == 'chrome_crashpad'
+                and process.get('executable') == '/opt/google/chrome/chrome_crashpad_handler'
+                and parent.get('name') == 'tini' and parent.get('startedTicks', main[1]) < main[1]
+                and process['mountNamespace'] == processes[main]['mountNamespace']
+                and process['startedTicks'] >= min(by_pid[pid]['startedTicks'] for pid in workers)):
+            crashpads += 1
+            check.require(crashpads <= 2 * len(workers))
             continue
         visited, pid = set(), process['pid']
         while pid not in workers:

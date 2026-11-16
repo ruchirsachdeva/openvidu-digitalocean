@@ -270,3 +270,20 @@ them. Normalize the systemd `NeedDaemonReload` value before comparing with `no`;
 `yes`, missing and mixed outputs still hold. Without this correction, a verified
 restart fence was falsely rejected and the backend lacked a complete pool for
 recording settlement. No evidence TTL or exclusion requirement is relaxed.
+
+# 2026-11-16 active Chrome profile capacity evidence
+
+Accept only Chrome SingletonCookie, SingletonLock and SingletonSocket symlink
+inodes beneath recognized per-job Chrome profile directories. The filesystem
+probe never follows symlinks. Exact job/IPC/process ownership, backup checks and
+capacity charges remain; this exception grants no settlement or deletion credit.
+Regression coverage preserves rejection of unknown jobs, alternate paths/types,
+missing profile directories and missing active ownership. Chrome crash reporters may reparent to tini: accept at most two per proven active
+job only with the packaged executable, same container/namespace and checked
+process birth. Unknown or idle helpers still hold. Deploy recorder-capacity-footprint.py
+and settle-recording-jobs.py together so capture supplies executable evidence.
+New provisioning embeds both files. Helper embedding order changes only to retain
+the existing user-data size safety margin; executable equivalence is tested.
+
+Verification: 411 infrastructure tests completed (23 platform-specific skips);
+all 1,135 native frontend tests passed. Live deployment verification follows.
