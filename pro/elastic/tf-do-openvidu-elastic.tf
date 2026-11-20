@@ -1233,6 +1233,7 @@ import base64
 import json
 import math
 import random
+import socket
 import time
 import traceback
 import urllib.request
@@ -1317,10 +1318,11 @@ def apicall(method, path, body=None):
             e.close()
             log(f"     <- HTTP {e.code} ERROR")
             retryable = e.code == 429 or 500 <= e.code <= 599
-        except (urllib.error.URLError, TimeoutError) as e:
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as e:
             reason = getattr(e, "reason", e)
             log(f"     <- URL error: {reason}")
-            retryable = isinstance(reason, TimeoutError)
+            # Python 3.9 socket.timeout is not yet a built-in TimeoutError alias.
+            retryable = isinstance(reason, (TimeoutError, socket.timeout))
         except Exception as e:
             log(f"     <- unexpected error: {e}")
             log(traceback.format_exc())

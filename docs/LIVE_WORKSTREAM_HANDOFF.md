@@ -287,3 +287,19 @@ the existing user-data size safety margin; executable equivalence is tested.
 
 Verification: 411 infrastructure tests completed (23 platform-specific skips);
 all 1,135 native frontend tests passed. Live deployment verification follows.
+
+## 20 November 2026 — Python 3.9 autoscaler read timeouts
+
+Incident evidence showed DigitalOcean inventory/account reads returning HTTP500/503
+and SSL reads raising `socket.timeout` in the deployed `python:3.9` Function. On
+that runtime `socket.timeout` is distinct from built-in `TimeoutError`, so those
+transport failures bypassed the existing bounded GET retry path. Recognize both
+types, including wrapped URL errors. Keep the same three-attempt/12-second read
+budget and single-attempt mutations; unavailable inventory still holds allocation.
+Regression coverage models the older exception identity even on newer Python.
+This improves transient-read recovery; it cannot guarantee provider availability.
+
+Verification: all62 autoscaler tests passed; full local infrastructure discovery
+ran412 tests with23 platform-specific skips and no failures/errors. The new
+regression failed before the fix. A privately prepared Function patch matches the
+reviewed `apicall` AST and preserves all other code, embedded bootstrap and settings.

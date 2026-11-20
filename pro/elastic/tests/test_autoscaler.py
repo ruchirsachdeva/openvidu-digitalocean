@@ -129,6 +129,29 @@ class AutoscalerReadResilienceTest(unittest.TestCase):
         self.assertEqual(3, opener.call_count)
         throttled.read.assert_not_called()
 
+    def test_python39_socket_timeouts_retry_only_eligible_reads(self):
+        # Python 3.9 socket.timeout predates the built-in TimeoutError alias.
+        class LegacySocketTimeout(OSError):
+            pass
+
+        for method, path, retry in (("GET", "/droplets", True),
+                ("GET", "https://other.example.test/read", False),
+                ("POST", "/droplets", False), ("DELETE", "/droplets/1", False)):
+            with self.subTest(method=method, path=path):
+                self.now = 0.0
+                failures = [LegacySocketTimeout("read timed out"),
+                            urllib.error.URLError(LegacySocketTimeout("read timed out")),
+                            self.response({"droplets": []})]
+                with patch.object(self.scaler, "socket", types.SimpleNamespace(timeout=LegacySocketTimeout), create=True), \
+                        patch.object(self.scaler.urllib.request, "urlopen", side_effect=failures) as opener, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    result = self.scaler.apicall(method, path)
+                self.assertEqual({"droplets": []} if retry else None, result)
+                self.assertEqual(3 if retry else 1, opener.call_count)
+                if retry:
+                    self.assertTrue(all(0 < call.kwargs["timeout"] <= 4 for call in opener.call_args_list))
+                    self.assertLess(self.now, 12)
+
     def test_only_transient_do_get_reads_retry_and_mutations_stay_single_attempt(self):
         for method, path, failure in (("GET", "/droplets", self.http_error(403)),
                 ("GET", "/droplets", urllib.error.URLError("permanent resolution failure")),
