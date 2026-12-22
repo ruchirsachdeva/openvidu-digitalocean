@@ -1,5 +1,18 @@
 # CourseUltra OpenVidu Elastic Deployment
 
+## Master address stability — December 22
+
+DigitalOcean can omit the master's reserved IPv4 address on either of the
+collector's two inventory reads. The collector now reports a public address
+present in both reads. A different single address, a swap between two address
+pairs, or any other inventory change still holds the report. Media nodes still
+require exactly one public address. The 60-second freshness limit is unchanged.
+
+Update `report-fleet-readiness.py` on the master and all media nodes, including
+the copy in the autoscaler's media startup payload. The startup script now
+ships the unchanged recorder override as literal YAML alongside the other
+helpers to preserve compressed size headroom. No recorder restart is required.
+
 ## Recorder drain launch — November 14
 
 Invoke the media drain guard explicitly with Python. Capacity startup compaction

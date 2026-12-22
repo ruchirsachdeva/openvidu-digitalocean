@@ -53,22 +53,17 @@ def cloud_inventory(fetch, settings, descriptor):
                 masters.append(identity)
             if not is_master and identity != descriptor.get('masterDropletId') and not {settings['mediaTag'], settings['drainingTag']}.intersection(tags):
                 continue
-            def address(kind):
-                # Some paginated responses repeat the same reserved address.
-                # Deduplicate identical facts, not distinct addresses.
-                values = list({n.get('ip_address') for n in node.get('networks', {}).get('v4', []) if n.get('type') == kind})
-                # The master has both its Droplet IP and an attached reserved IP.
-                # It never hosts a media registration, so a stable API-reported
-                # public address is sufficient for its inventory row. Media nodes
-                # must still have exactly one address to match provider identity.
+            def addresses(kind):
+                values = {n.get('ip_address') for n in node.get('networks', {}).get('v4', []) if n.get('type') == kind}
                 maximum = 2 if is_master and kind == 'public' else 1
                 if not 1 <= len(values) <= maximum or any(
-                        ipaddress.ip_address(value).version != 4 for value in values):
+                        not isinstance(value, str) or ipaddress.ip_address(value).version != 4 for value in values):
                     raise ValueError('Cloud address incomplete')
-                return min(values, key=lambda value: int(ipaddress.ip_address(value)))
+                return values
             if node.get('status') != 'active':
                 raise ValueError('Allocated node is still booting')
-            nodes.append(dict(dropletId=identity, privateIp=address('private'), publicIp=address('public'),
+            private_ip, = addresses('private')
+            nodes.append(dict(dropletId=identity, privateIp=private_ip, publicIps=addresses('public'),
                               size=node.get('size_slug'), region=node.get('region', {}).get('slug'),
                               vpcId=node.get('vpc_uuid'), draining=settings['drainingTag'] in tags))
         next_page = value.get('links', {}).get('pages', {}).get('next')
@@ -91,6 +86,21 @@ def cloud_inventory(fetch, settings, descriptor):
             raise ValueError('Invalid cloud pagination')
         # Construct the next URL ourselves; never forward credentials to a supplied URL.
     raise ValueError('Cloud page bound exceeded')
+
+
+def verified_inventory(before, after):
+    if len(before) != len(after):
+        raise ValueError('Fleet changed while collecting')
+    verified = []
+    for first, second in zip(before, after):
+        left, right = first.copy(), second.copy()
+        old, new = left.pop('publicIps'), right.pop('publicIps')
+        # Only the master can have two public IPs. DigitalOcean sometimes omits
+        # its reserved IP on one read. Publish an address seen on both reads.
+        if left != right or not (old <= new or new <= old):
+            raise ValueError('Fleet changed while collecting')
+        verified.append(dict(left, publicIp=min(old & new, key=ipaddress.ip_address)))
+    return verified
 
 
 def registrations(pairs, native, guard, now, draining_ips=frozenset()):
@@ -323,8 +333,9 @@ def main(settings_path):
         raise ValueError('Local provider identity ambiguous')
     local['nodeId'] = local_nodes[0] if local_nodes else None
     # Never stamp an old sample fresh: retain began and the original local timestamp.
-    if boot_path.read_text().strip() != boot or container_identities(inspect()) != container_identities(before) or cloud_inventory(fetch, settings, descriptor) != cloud:
+    if boot_path.read_text().strip() != boot or container_identities(inspect()) != container_identities(before):
         raise ValueError('Fleet changed while collecting')
+    cloud = verified_inventory(cloud, cloud_inventory(fetch, settings, descriptor))
     result = request(settings['url'].rstrip('/') + '/webhooks/openvidu/capacity/fleet-observation', settings['token'],
                      dict(descriptor=descriptor, observedAt=began, cloud=cloud, registrations=registered, local=local))
     if not isinstance(result, dict) or result.get('receiptAccepted') is not True:

@@ -713,7 +713,8 @@ if [ "${var.isolatedRecorderGuard}" = "true" ]; then
 ${local.capacity_python_sources["prepare-fresh-recorder.py"]}COURSEULTRA_HELPER_EOF
   cat > /usr/local/share/courseultra-recorder-start.sh <<'COURSEULTRA_HELPER_EOF'
 ${file("${path.module}/recorder-startup-guard.sh")}COURSEULTRA_HELPER_EOF
-  printf '%s' '${filebase64("${path.module}/recorder-startup-guard.override.yaml")}' | base64 --decode > /usr/local/share/courseultra-recorder.override.yaml
+  cat > /usr/local/share/courseultra-recorder.override.yaml <<'COURSEULTRA_HELPER_EOF'
+${file("${path.module}/recorder-startup-guard.override.yaml")}COURSEULTRA_HELPER_EOF
   chmod 600 /usr/local/bin/prepare-fresh-recorder.py /usr/local/share/courseultra-recorder-start.sh /usr/local/share/courseultra-recorder.override.yaml
   python3 /usr/local/bin/prepare-fresh-recorder.py "$RECORDER_NODE_ROLE" || { echo "[OpenVidu] unarmed recorder preparation refused"; exit 1; }
   install -m 600 /dev/null /opt/openvidu/.courseultra-recorder-prepared

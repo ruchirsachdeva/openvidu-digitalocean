@@ -101,6 +101,7 @@ class UserDataTransportTest(unittest.TestCase):
                         self.assertEqual(0, syntax.returncode, syntax.stderr.decode())
                         helpers = re.findall(r"cat > (/usr/local/(?:bin|share)/[^\n]+) <<'COURSEULTRA_HELPER_EOF'\n(.*?)COURSEULTRA_HELPER_EOF\n", raw.decode(), re.S)
                         if enabled:
+                            self.assertIn('/usr/local/share/courseultra-recorder.override.yaml', dict(helpers))
                             settings = re.findall(r"cat > (/etc/courseultra-capacity-(?:drain|fleet-profile)\.json) <<'COURSEULTRA_SETTINGS_EOF'\n(.*?)\nCOURSEULTRA_SETTINGS_EOF\n", raw.decode(), re.S)
                             self.assertEqual(2, len(settings))
                             for destination, contents in settings:
@@ -146,6 +147,8 @@ class UserDataTransportTest(unittest.TestCase):
                             name = Path(destination).name
                             if name == "courseultra-recorder-start.sh":
                                 name = "recorder-startup-guard.sh"
+                            elif name == "courseultra-recorder.override.yaml":
+                                name = "recorder-startup-guard.override.yaml"
                             expected = (MODULE / name).read_text()
                             self.assertTrue(expected.endswith("\n"))
                             self.assertNotIn("COURSEULTRA_HELPER_EOF", expected)

@@ -161,7 +161,7 @@ class FleetReadinessTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             reviewed_config(sample, '')
 
-    def test_complete_cloud_listing_discovers_only_exact_stack_master(self):
+    def cloud_pages(self):
         settings = dict(stackName='test', mediaTag='media-test', drainingTag='draining-test')
         def node(identity, tags):
             return dict(id=identity, tags=tags, status='active', size_slug='test-size', region=dict(slug='test'), vpc_uuid='test',
@@ -170,6 +170,10 @@ class FleetReadinessTest(unittest.TestCase):
         pages = {1: dict(droplets=[node(9, ['test', 'master-node'])], meta=dict(total=2),
                          links=dict(pages=dict(next='https://api.digitalocean.com/v2/droplets?page=2&per_page=200'))),
                  2: dict(droplets=[node(1, ['media-test'])], meta=dict(total=2))}
+        return settings, pages
+
+    def test_complete_cloud_listing_discovers_only_exact_stack_master(self):
+        settings, pages = self.cloud_pages()
         descriptor = {}
         result = fleet.cloud_inventory(pages.__getitem__, settings, descriptor)
         self.assertEqual('9', descriptor['masterDropletId'])
@@ -178,7 +182,8 @@ class FleetReadinessTest(unittest.TestCase):
         addresses = reserved[1]['droplets'][0]['networks']['v4']
         addresses.append(dict(type='public', ip_address='198.51.100.1'))
         result = fleet.cloud_inventory(reserved.__getitem__, settings, {})
-        self.assertEqual('198.51.100.1', next(n for n in result if n['dropletId'] == '9')['publicIp'])
+        verified = fleet.verified_inventory(result, result)
+        self.assertEqual('198.51.100.1', next(n for n in verified if n['dropletId'] == '9')['publicIp'])
         addresses.reverse()
         self.assertEqual(result, fleet.cloud_inventory(reserved.__getitem__, settings, {}))
         addresses.append(dict(type='public', ip_address='198.51.100.1'))
@@ -196,6 +201,47 @@ class FleetReadinessTest(unittest.TestCase):
         bad[2]['droplets'][0]['status'] = 'new'
         with self.assertRaises(ValueError):
             fleet.cloud_inventory(bad.__getitem__, settings, {})
+
+    def test_master_reserved_ip_can_appear_or_disappear_during_collection(self):
+        settings, pages = self.cloud_pages()
+        single = fleet.cloud_inventory(pages.__getitem__, settings, {})
+        pages[1]['droplets'][0]['networks']['v4'].append(dict(type='public', ip_address='198.51.100.1'))
+        both = fleet.cloud_inventory(pages.__getitem__, settings, {})
+        for before, after in ((single, both), (both, single)):
+            report = fleet.verified_inventory(before, after)
+            self.assertEqual(['203.0.113.1', '203.0.113.9'], [row['publicIp'] for row in report])
+            self.assertEqual(report, json.loads(json.dumps(report)))
+            for node in report:
+                self.assertNotIn('publicIps', node)
+
+    def test_master_requires_one_or_two_valid_public_addresses(self):
+        settings, pages = self.cloud_pages()
+        addresses = pages[1]['droplets'][0]['networks']['v4']
+        for public in ([], ['203.0.113.9', None], ['203.0.113.9', 1], ['203.0.113.9', '::1'],
+                       ['203.0.113.9', '198.51.100.1', '198.51.100.2']):
+            with self.subTest(public=public), self.assertRaises(ValueError):
+                addresses[1:] = [dict(type='public', ip_address=ip) for ip in public]
+                fleet.cloud_inventory(pages.__getitem__, settings, {})
+
+    def test_real_fleet_changes_still_hold_readiness(self):
+        settings, pages = self.cloud_pages()
+        original = fleet.cloud_inventory(pages.__getitem__, settings, {})
+        for page, index in ((1, 0), (1, 1), (2, 0), (2, 1)):
+            with self.subTest(page=page, address=index):
+                changed = copy.deepcopy(pages)
+                changed[page]['droplets'][0]['networks']['v4'][index]['ip_address'] = '192.0.2.1'
+                after = fleet.cloud_inventory(changed.__getitem__, settings, {})
+                with self.assertRaises(ValueError):
+                    fleet.verified_inventory(original, after)
+        with self.assertRaises(ValueError):
+            fleet.verified_inventory(original, original[:-1])
+        extra = dict(type='public', ip_address='198.51.100.1')
+        pages[1]['droplets'][0]['networks']['v4'].append(extra)
+        both = fleet.cloud_inventory(pages.__getitem__, settings, {})
+        extra['ip_address'] = '198.51.100.2'
+        changed = fleet.cloud_inventory(pages.__getitem__, settings, {})
+        with self.assertRaises(ValueError):
+            fleet.verified_inventory(both, changed)
 
     def test_mount_order_is_not_a_container_identity_change(self):
         before = [dict(Id='container', State=dict(StartedAt='start', Pid=123, Running=True),
