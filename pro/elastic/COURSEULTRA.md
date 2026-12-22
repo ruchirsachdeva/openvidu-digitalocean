@@ -1,5 +1,17 @@
 # CourseUltra OpenVidu Elastic Deployment
 
+## Stagger master reports — December 22
+
+When all watchers start together, a newer fleet report can arrive before the
+other nodes' receipts. Older reports cannot refresh the published inventory,
+so a healthy plan can briefly expire before the next round. The master now
+waits five seconds inside the existing lock before its two checks. Media
+timing, request volume and the 60-second evidence limit stay unchanged.
+
+For a running master, update only `/usr/local/bin/tag_watcher.sh` with the
+rendered master watcher. Check freshness across half-minute boundaries as
+well as scheduled autoscaler results. No service restart is needed.
+
 ## Master address stability — December 22
 
 DigitalOcean can omit the master's reserved IPv4 address on either of the

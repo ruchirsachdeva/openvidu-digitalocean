@@ -689,13 +689,15 @@ locals {
   capacity_fleet_report          = var.capacityReservationsEnabled ? "timeout --kill-after=2s 20s python3 /usr/local/bin/report-fleet-readiness.py /etc/courseultra-capacity-drain.json || echo 'Fleet observation held; existing reservations retained'\n" : ""
   # Two bounded observations per existing cron invocation leave freshness margin
   # without extending evidence TTL or allowing overlapping watcher processes.
+  # Offset the master by 5s so its newer inventory includes this round's media
+  # receipts. A late, superseded report cannot refresh the published plan.
   capacity_fleet_report_cycle     = var.capacityReservationsEnabled ? "fleet_tick_started=$SECONDS\n${local.capacity_fleet_report}fleet_tick_delay=$((30 - (SECONDS - fleet_tick_started)))\nif [ \"$fleet_tick_delay\" -gt 0 ]; then sleep \"$fleet_tick_delay\"; fi\n${local.capacity_fleet_report}" : ""
   capacity_recording_report       = var.capacityReservationsEnabled ? "timeout --kill-after=5s 45s python3 /usr/local/bin/report-recording-locations.py /etc/courseultra-capacity-drain.json || echo 'Recording placement reporting held; recording ownership retained'\n" : ""
   capacity_node_reports           = var.capacityReservationsEnabled ? "(${local.capacity_recording_report}) &\n${local.capacity_fleet_report_cycle}wait\n" : ""
   capacity_watcher_lock           = var.capacityReservationsEnabled ? "exec 8>/var/lock/openvidu-tag-watcher.lock\nflock -n 8 || exit 0\n" : ""
   capacity_fresh_arm              = var.capacityReservationsEnabled ? "python3 /usr/local/bin/arm-approved-recorder.py || { echo 'Approved recorder first-start held'; exit 1; }\n" : ""
   capacity_fast_watcher_cron      = var.capacityReservationsEnabled ? "\necho '* * * * * root /usr/local/bin/tag_watcher.sh >> /var/log/tag_watcher.log 2>&1' > /etc/cron.d/tag-watcher\nchmod 644 /etc/cron.d/tag-watcher" : ""
-  capacity_master_watcher_install = var.capacityReservationsEnabled ? "${local.capacity_master_drain_settings}printf '%s' '${base64encode("#!/bin/bash\n${local.capacity_watcher_lock}${local.capacity_fleet_report_cycle}")}' | base64 --decode > /usr/local/bin/tag_watcher.sh\nchmod 700 /usr/local/bin/tag_watcher.sh${local.capacity_fast_watcher_cron}\n" : ""
+  capacity_master_watcher_install = var.capacityReservationsEnabled ? "${local.capacity_master_drain_settings}printf '%s' '${base64encode("#!/bin/bash\n${local.capacity_watcher_lock}sleep 5\n${local.capacity_fleet_report_cycle}")}' | base64 --decode > /usr/local/bin/tag_watcher.sh\nchmod 700 /usr/local/bin/tag_watcher.sh${local.capacity_fast_watcher_cron}\n" : ""
   # Default-disabled qualification-only barrier. Place before vendor service
   # enablement on BOTH roles; a reboot cannot skip unarmed guard installation.
   recorder_guard_barrier = (var.isolatedRecorderGuard ? <<-EOF

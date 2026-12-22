@@ -113,7 +113,7 @@ class FleetReadinessTest(unittest.TestCase):
         self.assertIn('30 - (SECONDS - fleet_tick_started)', source)
         cycle = next(line for line in source.splitlines() if line.strip().startswith('capacity_fleet_report_cycle '))
         self.assertEqual(2, cycle.count('${local.capacity_fleet_report}'))
-        self.assertIn('${local.capacity_watcher_lock}${local.capacity_fleet_report_cycle}', source)
+        self.assertIn('${local.capacity_watcher_lock}${local.capacity_node_reports}', source)
         self.assertIn('45s python3 /usr/local/bin/report-recording-locations.py', source)
         self.assertIn('--kill-after=5s 45s', source)
         self.assertLess(max(45 + 5, 30 + 20 + 2) + 3, 60)

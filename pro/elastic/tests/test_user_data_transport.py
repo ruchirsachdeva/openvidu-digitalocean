@@ -117,6 +117,9 @@ class UserDataTransportTest(unittest.TestCase):
                             self.assertGreaterEqual(len(helpers), 10)
                             recorder_report = '/usr/local/bin/report-recording-locations.py'
                             self.assertEqual(role == 'media', any(path == recorder_report for path, _ in helpers))
+                            if role == "master":
+                                install = re.search(r"printf '%s' '([^']+)' \| base64 --decode > /usr/local/bin/tag_watcher.sh", raw.decode())
+                                self.check_master_timing(base64.b64decode(install[1]).decode())
                             if role == "media":
                                 drain = re.search(r"<< 'MEDIA_DRAIN_GUARD_EOF'\n(.*?)\nMEDIA_DRAIN_GUARD_EOF", raw.decode(), re.S).group(1)
                                 self.assertEqual(executable((MODULE / "media_drain_guard.py").read_text()), executable(drain))
@@ -164,6 +167,22 @@ class UserDataTransportTest(unittest.TestCase):
         self.assertIn("user_data = local.user_data_master_transport", source)
         self.assertIn("user_data = local.user_data_media_transport", source)
         self.assertIn("base64encode(local.user_data_media_transport)", source)
+
+    def check_master_timing(self, watcher):
+        # A master report sent first can only include the preceding media receipts.
+        # Later, out-of-order frames cannot extend that inventory's lifetime.
+        body = watcher.split('flock -n 8 || exit 0\n', 1)[1].replace('SECONDS', 'elapsed')
+        for duration in (3, 22):  # ordinary collection and timeout including kill grace
+            clock = f"""elapsed=0
+sleep() {{ elapsed=$((elapsed + $1)); }}
+timeout() {{ echo "$elapsed"; sleep {duration}; }}
+"""
+            result = subprocess.run(['bash'], input=clock + body + '\necho "$elapsed"\n',
+                                    text=True, capture_output=True, check=True, timeout=5)
+            first, second, finished = map(int, result.stdout.split())
+            self.assertGreater(first, 4)  # allow the media reports to arrive
+            self.assertEqual(30, second - first)
+            self.assertLess(finished, 60)  # release the lock before the next cron tick
 
     def run_wrapper(self, script, checksum=None, corrupt=False):
         with tempfile.TemporaryDirectory() as directory:
